@@ -67,11 +67,15 @@ def validate_database(path):
     they do not provide cryptographic authentication of message contents.
     """
     with contextlib.closing(connect_readonly(path, immutable=True)) as conn:
-        tables = conn.execute("SELECT name, sql FROM sqlite_master WHERE type='table'").fetchall()
-        virtual = [name for name, sql in tables if sql and sql.lstrip().upper().startswith("CREATE VIRTUAL")]
-        for name, _ in tables:
-            if name in virtual or any(name.startswith(v + "_") for v in virtual):
-                continue
-            result = [r[0] for r in conn.execute("PRAGMA quick_check(" + quote_identifier(name) + ")")]
-            if result != ["ok"]:
-                raise ValueError("SQLite integrity check failed: " + "; ".join(result[:3]))
+        validate_connection(conn)
+
+
+def validate_connection(conn):
+    tables = conn.execute("SELECT name, sql FROM sqlite_master WHERE type='table'").fetchall()
+    virtual = [name for name, sql in tables if sql and sql.lstrip().upper().startswith("CREATE VIRTUAL")]
+    for name, _ in tables:
+        if name in virtual or any(name.startswith(v + "_") for v in virtual):
+            continue
+        result = [r[0] for r in conn.execute("PRAGMA quick_check(" + quote_identifier(name) + ")")]
+        if result != ["ok"]:
+            raise ValueError("SQLite integrity check failed: " + "; ".join(result[:3]))

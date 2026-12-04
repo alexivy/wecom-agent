@@ -130,6 +130,8 @@ WeCom's wxSQLite3 AES-128 format has no page HMAC. WAL and b-tree checks detect 
 
 The macOS monitor watches main-file and WAL changes, persists a profile-scoped local LID cursor only after output succeeds, and includes messages inserted later with the same or an earlier send time. This assumes native monotonically assigned LIDs; use `--all` after restoring or rebuilding a database. A legacy timestamp-only state replays its final timestamp boundary once when migrating. Windows monitoring retains its existing timestamp behavior; the new bounded queries and conversation exports are shared on both platforms.
 
+On macOS the first refresh writes a complete snapshot. Later refreshes still decode and validate the full input in memory. For an existing private snapshot, the monitor uses the local SQLite shell to compare pages and commit changes in one SQLite transaction. This requires a shell with writable `sqlite_dbpage` and `sha3`, and Python SQLite with `deserialize`. Where these features are unavailable it uses the full-file writer. An outstanding SQLite journal prevents full-file replacement.
+
 ## Windows workflow
 
 Use the current user's approved local data. Select the exact account directory containing `message.db` with `WECOM_DATA_DIR`. Ownership checks reject redirected or unverified paths. Live access is restricted to the current Windows user and desktop session without elevation. Windows user identity alone cannot establish which business account is authorized. Stop on an identity or scope error. Never pass credentials in command arguments.

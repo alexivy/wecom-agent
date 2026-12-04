@@ -47,10 +47,10 @@ def decrypt_fresh(key):
     """把当前磁盘上的 Info.db / Session.db 用 key 重新解密到 decrypted/。"""
     os.makedirs(DEC, exist_ok=True)
     info_out = os.path.join(DEC, "Info.db")
-    decrypt_database(SRC_INFO, info_out, key)
+    decrypt_database(SRC_INFO, info_out, key, incremental_output=True)
     if os.path.exists(SRC_SESS):
         try:
-            decrypt_database(SRC_SESS, os.path.join(DEC, "Session.db"), key)
+            decrypt_database(SRC_SESS, os.path.join(DEC, "Session.db"), key, incremental_output=True)
         except Exception:
             pass
     return info_out

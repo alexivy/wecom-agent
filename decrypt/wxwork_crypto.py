@@ -11,18 +11,22 @@
 算法移植自 ylytdeng/wechat-decrypt(wxwork_crypto.py); 改用 cryptography 库(本机无 pycryptodome)。
 raw_key 必须 16 字节。运行本文件 = 离线自测(不碰企业微信)。
 """
+import contextlib
 import hashlib
 import json
 import os
 import struct
 import tempfile
+import stat
 from pathlib import Path
 
 try:
     from .local_io import connect_readonly, validate_database
+    from .snapshot_update import page_shell, update_snapshot
     from .wal_snapshot import read_snapshot
 except ImportError:
     from local_io import connect_readonly, validate_database
+    from snapshot_update import page_shell, update_snapshot
     from wal_snapshot import read_snapshot
 
 PAGE_SZ = 4096
@@ -142,24 +146,65 @@ def verify_key(raw_key, page1):
         return False
 
 
-def decrypt_database(db_path, out_path, raw_key, *, reader=None):
-    """Decrypt a stable committed snapshot; retain the old output on any failure."""
-    if Path(db_path).resolve() == Path(out_path).resolve():
+def decrypt_database(db_path, out_path, raw_key, *, reader=None, incremental_output=False):
+    """Publish a validated snapshot. Monitor refreshes may reuse the previous output."""
+    out_path = Path(out_path)
+    if Path(db_path).resolve() == out_path.resolve():
         raise ValueError("source and output database must be different")
+    out_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # macOS monitor and bulk refreshes share output paths. Serialize source capture
+    # through publication so a slower writer cannot publish an older snapshot last.
+    with contextlib.ExitStack() as stack:
+        if os.name == "posix":
+            import fcntl
+            directory = os.open(out_path.parent, os.O_RDONLY)
+            stack.callback(os.close, directory)
+            fcntl.flock(directory, fcntl.LOCK_EX)
+        return _publish_database(db_path, out_path, raw_key, reader, incremental_output)
+
+
+def _publish_database(db_path, out_path, raw_key, reader, incremental_output):
     data = read_snapshot(db_path, reader=reader)
     if len(data) < PAGE_SZ or len(data) % PAGE_SZ:
         raise ValueError("Incomplete database page; refusing to pad ciphertext")
     plain = data.startswith(SQLITE_HDR)
     if not plain and not verify_key(raw_key, data[:PAGE_SZ]):
         raise ValueError("key validation failed")
-    parent = Path(out_path).parent
-    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, tmp = tempfile.mkstemp(prefix=".wecom-", suffix=".db", dir=parent)
+    def decoded_pages():
+        for offset in range(0, len(data), PAGE_SZ):
+            page = data[offset:offset + PAGE_SZ]
+            yield page if plain else decrypt_page(raw_key, page, offset // PAGE_SZ + 1)
+
+    existing = out_path.is_file() and not out_path.is_symlink()
+    # Never swap a new inode under an outstanding SQLite recovery/checkpoint.
+    has_journal = existing and any(
+        Path(str(out_path) + suffix).exists() for suffix in ("-journal", "-wal", "-shm")
+    )
+    if existing and (incremental_output or has_journal):
+        info = out_path.stat()
+        with out_path.open("rb") as previous:
+            header = previous.read(18)
+        compatible = (header == SQLITE_HDR + PAGE_SZ.to_bytes(2, "big")
+                      and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600
+                      and page_shell())
+    else:
+        compatible = False
+
+    if compatible:
+        image = bytearray()
+        for page in decoded_pages():
+            image.extend(page)
+        del data
+        return update_snapshot(out_path, image, PAGE_SZ)
+
+    if has_journal:
+        raise ValueError("Cannot replace a snapshot with an active SQLite journal")
+
+    fd, tmp = tempfile.mkstemp(prefix=".wecom-", suffix=".db", dir=out_path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
-            for offset in range(0, len(data), PAGE_SZ):
-                page = data[offset:offset + PAGE_SZ]
-                stream.write(page if plain else decrypt_page(raw_key, page, offset // PAGE_SZ + 1))
+            for page in decoded_pages():
+                stream.write(page)
             stream.flush()
             os.fsync(stream.fileno())
         validate_database(tmp)
@@ -170,7 +215,7 @@ def decrypt_database(db_path, out_path, raw_key, *, reader=None):
 
 
 def table_names(path):
-    conn = connect_readonly(path, immutable=True)
+    conn = connect_readonly(path)
     try:
         return [
             r[0]
