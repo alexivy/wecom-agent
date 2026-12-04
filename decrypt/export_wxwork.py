@@ -17,11 +17,11 @@ from datetime import datetime
 
 try:
     from .local_io import connect_readonly, quote_identifier, configure_stdio
-    from .protobuf_fields import fields, ordered_fields, single_text
+    from .protobuf_fields import fields, ordered_fields, single_text, single_image_card
     from .windows_forwards import parse_forward
 except ImportError:
     from local_io import connect_readonly, quote_identifier, configure_stdio
-    from protobuf_fields import fields, ordered_fields, single_text
+    from protobuf_fields import fields, ordered_fields, single_text, single_image_card
     from windows_forwards import parse_forward
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -299,6 +299,10 @@ def render(content_type, raw, platform="macos"):
         record = parse_forward(raw)
         if record is not None:
             return "\n".join(filter(None, map(decode_text, record.text))) or "[合并转发]"
+    if ct == 123 and platform == "macos":
+        card = single_image_card(raw)
+        if card:
+            return card[0]
     txt = decode_text(raw)
     media = WINDOWS_MEDIA if platform == "windows" else MEDIA
     cards = WINDOWS_CARDS if platform == "windows" else CARD_TYPES

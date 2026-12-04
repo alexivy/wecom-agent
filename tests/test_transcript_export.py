@@ -66,6 +66,28 @@ class TranscriptExportTests(unittest.TestCase):
         for forbidden in (str(self.cache), "private-remote-key", "private-cdn", "https://", "_raw"):
             self.assertNotIn(forbidden, serialized)
 
+    def test_single_image_card_caption_search_and_media_export(self):
+        identifier = "a" * 32
+        source = self.cache / "Images" / identifier / "sample.png"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(PNG)
+        image = pb((5, 14), (103, media_payload(identifier, "sample.png")))
+        run = pb((1, 0), (2, pb((1, "测试图注"))))
+        text = pb((5, 2), (101, pb((1, run))))
+        for lid, blocks in ((10, (image, text)), (11, (text, image))):
+            add_message(self.path, lid, 123, pb(*[(1, block) for block in blocks]))
+        with contextlib.closing(connect_readonly(self.path)) as conn:
+            matches = MessageStore(conn).search("测试图注")["messages"]
+        self.assertEqual({row["local_id"]: row["content"] for row in matches},
+                         {10: "[图片] sample.png\n测试图注", 11: "测试图注\n[图片] sample.png"})
+        result = self.export(with_media=True)
+        entries = self.manifest(result)["entries"]
+        self.assertEqual({e["message"]["local_id"] for e in entries}, {10, 11})
+        for entry in entries:
+            self.assertEqual(entry["status"], "resolved")
+            self.assertEqual((self.out / entry["files"][0]).read_bytes(), PNG)
+        self.assertNotIn("private-remote-key", Path(result["out"]).read_text())
+
     def test_all_export_formats_preserve_complete_text(self):
         self.add_media(10, name="空 格图.png")
         for suffix in ("txt", "md", "html", "json", "csv"):

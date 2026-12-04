@@ -16,12 +16,12 @@ from pathlib import Path
 try:
     from .local_io import atomic_output
     from .media_selection import MediaSelection, stage_media
-    from .protobuf_fields import fields, single_text
+    from .protobuf_fields import fields, single_text, single_image_card
     from .windows_forwards import parse_forward
 except ImportError:
     from local_io import atomic_output
     from media_selection import MediaSelection, stage_media
-    from protobuf_fields import fields, single_text
+    from protobuf_fields import fields, single_text, single_image_card
     from windows_forwards import parse_forward
 
 MEDIA_TYPES = {4: "image", 14: "image", 15: "file", 16: "voice", 29: "image"}
@@ -95,9 +95,12 @@ class CacheIndex:
         self.root = Path(root).expanduser().resolve()
         self.by_id = defaultdict(list)
         self.windows_images_by_size = defaultdict(list)
-        if not self.root.is_dir():
-            return
-        for parent, directories, files in os.walk(self.root, followlinks=False):
+        self.scan_failed = False
+
+        def scan_error(error):
+            self.scan_failed = True
+
+        for parent, directories, files in os.walk(self.root, followlinks=False, onerror=scan_error):
             directories[:] = [d for d in directories if not (Path(parent) / d).is_symlink()
                               and (exclude is None or not contained(Path(parent) / d, exclude))]
             for name in files:
@@ -135,7 +138,8 @@ class CacheIndex:
                      or p.stem.lower() == identifier]
         paths = originals or paths
         if not paths:
-            return "not_found", "resource_not_cached", None
+            reason = "cache_scan_incomplete" if self.scan_failed else "resource_not_cached"
+            return "not_found", reason, None
         return _unique_source(paths, "resource_id_match")
 
     def resolve_forwarded_image(self, identifier, sizes, max_bytes):
@@ -338,6 +342,11 @@ def export_selected(rows, database, cache_root, directory, selection, mapping, *
     matched = set()
     index = None
     for row in rows:
+        if row["table"] == "MESSAGE" and row["type_code"] == 123:
+            card = single_image_card(row["_raw"])
+            if card:
+                # Its embedded image has the same resource fields as a standalone image.
+                row = dict(row, type_code=14, _raw=card[1])
         lid = str(row["local_id"])
         paths = mapping.get(lid, ())
         if paths:
