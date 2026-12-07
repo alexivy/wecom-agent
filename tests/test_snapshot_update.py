@@ -115,3 +115,34 @@ class SnapshotUpdateTests(unittest.TestCase):
         self.refresh()
         with contextlib.closing(connect_readonly(self.dest)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM sample WHERE body LIKE 'changed%'").fetchone()[0], 1000)
+
+    def test_wal_stale_in_header_page_count_is_synced(self):
+        with contextlib.closing(sqlite3.connect(self.source)) as wal_db:
+            self.assertEqual(wal_db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            wal_db.execute("PRAGMA wal_autocheckpoint=0")
+            wal_db.executemany("INSERT INTO sample(body) VALUES(?)",
+                               [(f"wal-{i:04d}" + "y" * 200,) for i in range(100)])
+            wal_db.commit()
+
+        # Simulate a WAL-merged image whose page 1 in-header database size lags
+        # behind the WAL-committed page count while change_counter == version_valid_for.
+        merged = bytearray(wxwork_crypto.read_snapshot(self.source))
+        total_pages = len(merged) // wxwork_crypto.PAGE_SZ
+        self.assertEqual(merged[18:20], b"\x02\x02")
+        stale_pages = total_pages - 5
+        merged[28:32] = stale_pages.to_bytes(4, "big")
+        merged[92:96] = merged[24:28]
+
+        with patch.object(wxwork_crypto, "read_snapshot", return_value=bytes(merged)):
+            changed = self.refresh()
+            self.assertGreater(changed, 0)
+            self.assertEqual(self.rows(), 1100)
+            self.assertEqual(self.refresh(), 0)
+
+        # Genuinely truncated images (fewer pages than page 1 claims) must still fail.
+        truncated = bytes(merged[:-wxwork_crypto.PAGE_SZ])
+        merged_exact = bytearray(truncated)
+        merged_exact[28:32] = total_pages.to_bytes(4, "big")
+        with patch.object(wxwork_crypto, "read_snapshot", return_value=bytes(merged_exact)):
+            with self.assertRaises((sqlite3.DatabaseError, ValueError)):
+                self.refresh()

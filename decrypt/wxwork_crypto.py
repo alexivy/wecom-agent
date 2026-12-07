@@ -170,10 +170,22 @@ def _publish_database(db_path, out_path, raw_key, reader, incremental_output):
     plain = data.startswith(SQLITE_HDR)
     if not plain and not verify_key(raw_key, data[:PAGE_SZ]):
         raise ValueError("key validation failed")
+    page_count = len(data) // PAGE_SZ
+
     def decoded_pages():
         for offset in range(0, len(data), PAGE_SZ):
             page = data[offset:offset + PAGE_SZ]
-            yield page if plain else decrypt_page(raw_key, page, offset // PAGE_SZ + 1)
+            decoded = page if plain else decrypt_page(raw_key, page, offset // PAGE_SZ + 1)
+            if offset == 0 and decoded[18:20] == b"\x02\x02" and decoded[24:28] == decoded[92:96]:
+                hdr_pages = int.from_bytes(decoded[28:32], "big")
+                if 0 < hdr_pages < page_count <= 0xFFFFFFFF:
+                    # WAL commits track authoritative dbSize in WAL frames and may
+                    # leave page 1's in-header database size stale. Sync it for the
+                    # standalone merged snapshot so SQLite reads all committed pages.
+                    fixed = bytearray(decoded)
+                    fixed[28:32] = page_count.to_bytes(4, "big")
+                    decoded = bytes(fixed)
+            yield decoded
 
     existing = out_path.is_file() and not out_path.is_symlink()
     # Never swap a new inode under an outstanding SQLite recovery/checkpoint.
