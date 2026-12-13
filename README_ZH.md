@@ -11,6 +11,14 @@ WeCom Agent 支持在企业授权范围内检索和导出聊天记录及缓存�
 
 本项目由第三方独立维护。处理企业数据前请确认[授权范围和数据用途](SECURITY.md)。
 
+## 本 Fork 优化说明
+
+本仓库基于 [freanocank/wecom-agent](https://github.com/freanocank/wecom-agent) 维护，并在上游功能之上补充了以下 macOS 本地读取与快照优化：
+
+- **macOS 单图图文混排消息支持（`content_type = 123`）**：支持解析单图 + 配文卡片（无论图片在前还是文字在前），在查询、全文检索与导出正文中完整保留配文和图片标记；在 `--with-media` 以及选择性媒体导出（`--media` / `--single-file`）中自动提取内嵌原图；扫描缓存目录时显式区分扫描异常（`cache_scan_incomplete`）与本地未缓存（`resource_not_cached`）。
+- **macOS `monitor.py` 增量按页刷新快照**：首次同步写出完整快照，后续刷新在内存中完成全量解码校验后，通过本地 `sqlite3`（可写 `sqlite_dbpage` + `sha3`）与 Python SQLite `deserialize` 比对页面差异，在单事务内仅写入发生变化的 SQLite 页，减少大消息库轮询时的磁盘写放大；环境不支持时自动回退全量写入，并避免在存在未完成 journal 时执行不安全的整文件替换。
+- **合并 WAL 快照的数据库头页数修正**：针对 WAL 提交后主库第 1 页 header 中记录的数据库页数（`dbSize`）可能落后于实际合并帧页数的问题，生成独立合并快照时自动同步 in-header 页数，避免 SQLite 漏读已提交页面。
+
 ## 能力
 
 | 线 | 能力 | 状态 |

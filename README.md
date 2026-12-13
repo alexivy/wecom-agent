@@ -11,6 +11,14 @@ Search and export authorized WeCom chat history and cached media. Work with onli
 
 This independent project is unaffiliated with Tencent. Confirm [access and data handling](SECURITY.md) with your organization before use.
 
+## Fork Enhancements
+
+This fork is maintained on top of [freanocank/wecom-agent](https://github.com/freanocank/wecom-agent) with the following macOS local reading and snapshot optimizations:
+
+- **macOS single-image mixed cards (`content_type = 123`)**: Parses single-image WeCom cards with captions in either order (image-first or text-first) for search and rendering, exports the embedded image through both `--with-media` and selective `--media` / `--single-file` flows, and distinguishes incomplete cache scans (`cache_scan_incomplete`) from missing cache entries (`resource_not_cached`).
+- **Incremental page-level snapshot refreshes (`decrypt/macos/monitor.py`)**: After the initial full snapshot, subsequent refreshes validate the full input in memory and commit only changed SQLite pages in a single transaction via writable `sqlite_dbpage` + `sha3` and Python SQLite `deserialize`, automatically falling back to full-file replacement when unavailable and refusing unsafe inode swaps while an outstanding SQLite journal exists.
+- **Stale WAL header page-count sync**: When building a standalone merged snapshot from WAL-mode databases, synchronizes stale page-1 in-header database size counts with the merged page count so SQLite reads all committed pages reliably.
+
 ## Capabilities
 
 | Track | Capability | Status |
