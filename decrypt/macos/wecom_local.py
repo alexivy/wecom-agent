@@ -11,6 +11,7 @@
   calendar               日程
   media [--out 目录]     导出明文缓存的图片+文件(按原名)
   openfile <名/关键词>   找文档(谁/何时发)→定位本体→文本解析; 图片型/扫描PDF 输出🖼️VISUAL路径交多模态Read
+  read-media <local_id>  按消息 local_id 定位图片/文件/单图图文卡片/语音; 文件解析正文, 图片返回🖼️VISUAL路径
 前提: 先跑 read_wecom.py 解密。用法: wecom_local.py <子命令> [参数] [--json]
 """
 import json
@@ -24,7 +25,7 @@ _H = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_H, os.path.dirname(_H)]
 import export_wxwork as ex
 from media_export import export_cache
-from local_files import open_files, print_files
+from local_files import open_files, print_files, print_media, read_media
 from local_io import connect_readonly, configure_stdio
 from local_query import MessageStore, parse_window, print_messages
 from transcript_export import export_chat
@@ -246,10 +247,34 @@ def cmd_openfile(args, js=False):
         return result
     print_files(result)
 
+
+def cmd_read_media(args, js=False):
+    import argparse
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("local_id")
+    parser.add_argument("--conversation", default="")
+    parser.add_argument("--full", action="store_true")
+    options = parser.parse_args(args)
+    info = _conn(INFO)
+    try:
+        result = read_media(
+            _store(info),
+            _caches(),
+            options.local_id,
+            conversation=options.conversation or None,
+            full=options.full,
+        )
+    finally:
+        info.close()
+    if js:
+        return result
+    print_media(result)
+
+
 CMDS = {"contacts": cmd_contacts, "conversations": cmd_conversations, "members": cmd_members,
         "search": cmd_search, "chat": cmd_chat, "export": cmd_export,
         "stats": cmd_stats, "todo": cmd_todo, "calendar": cmd_calendar,
-        "media": cmd_media, "openfile": cmd_openfile}
+        "media": cmd_media, "openfile": cmd_openfile, "read-media": cmd_read_media}
 
 
 def main():

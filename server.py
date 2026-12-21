@@ -247,6 +247,22 @@ def wecom_openfile(keyword: str) -> str:
 
 
 @_expose
+def wecom_read_media(local_id: str, conversation: str = "", full: bool = False) -> str:
+    """按消息 local_id 定位聊天里的图片/文件/单图图文卡片/语音本体。图片和 PDF 直接返回本地路径与 🖼️VISUAL 标记供多模态 Read 看原件；Word 自动提取正文、表格并拆出内嵌图片路径；Excel 解析结构化表格并返回本地路径供全表处理。"""
+    try:
+        if not isinstance(local_id, str) or not local_id.strip():
+            raise ValueError("local_id 不能为空")
+    except ValueError as e:
+        return _render({"error": str(e)})
+    args = []
+    if conversation.strip():
+        args += ["--conversation=" + conversation.strip()]
+    if full:
+        args += ["--full"]
+    return _call("read-media", args + ["--", local_id.strip()])
+
+
+@_expose
 def wecom_local_doc_read_path(path: str, limit: int = 8000) -> str:
     """本地缓存/已下载文档 fallback:按路径读取文件。结果可能不是线上最新版。"""
     return _online(online_local_docs.read_path, path, limit=limit)

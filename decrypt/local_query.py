@@ -98,6 +98,54 @@ class MessageStore:
     def target(self, conversation):
         return resolve_conversation(conversation, self.conversations())
 
+    def _row_dict(self, selected, row):
+        data = dict(zip(selected, row))
+        cid, sid, ct = data[self.conv], data["sender_id"], data["content_type"]
+        return {
+            "table": self.table, "local_id": data[self.local_id],
+            "server_id": data.get(self.server_id), "conv_id": str(cid),
+            "conversation": str(self.names.get(cid, self.names.get(str(cid), cid))),
+            "sender_id": sid, "sender": str(self.sender(sid)),
+            "send_time": data["send_time"], "time": ex.fmt_time(data["send_time"]),
+            "type_code": ct, "type": ex.type_name(ct, self.platform),
+            "content": ex.render(ct, data["content"], self.platform), "_raw": data["content"],
+        }
+
+    def _selected_columns(self):
+        selected = [self.local_id, self.conv, "sender_id", "content_type", "send_time", "content"]
+        if self.has_server_id:
+            selected.append(self.server_id)
+        return selected
+
+    def get_message(self, local_id, *, conversation=None):
+        if isinstance(local_id, bool) or not isinstance(local_id, (int, str)):
+            raise ValueError("local_id 必须是整数或非空字符串")
+        text = str(local_id).strip()
+        if not text:
+            raise ValueError("local_id 不能为空")
+        lookup = int(text) if (text.isdigit() or (text.startswith("-") and text[1:].isdigit())) else text
+        selected = self._selected_columns()
+        where = [quote_identifier(self.local_id) + "=?"]
+        params = [lookup]
+        target = self.target(conversation) if conversation else None
+        if target is not None:
+            where.append(quote_identifier(self.conv) + "=?")
+            params.append(target["id"])
+        sql = ("SELECT " + ",".join(quote_identifier(c) for c in selected)
+               + " FROM " + quote_identifier(self.table)
+               + " WHERE " + " AND ".join(where))
+        matches = [self._row_dict(selected, row) for row in self.conn.execute(sql, params)]
+        if not matches and isinstance(lookup, int):
+            params[0] = text
+            matches = [self._row_dict(selected, row) for row in self.conn.execute(sql, params)]
+        if not matches:
+            scope = f"（会话 {target['name']}）" if target is not None else ""
+            raise ValueError(f"没找到消息 local_id={text}{scope}")
+        if len(matches) > 1:
+            choices = "; ".join(f"{r['conversation']} (ID={r['conv_id']})" for r in matches)
+            raise ValueError("消息 ID 匹配多个会话，请指定 conversation: " + choices)
+        return matches[0]
+
     def iter_messages(self, *, conversation=None, days=None, descending=False):
         validate_window(days=days)
         where, params = [], []
@@ -108,9 +156,7 @@ class MessageStore:
             # Native send_time may be seconds or milliseconds.
             where.append("(CASE WHEN send_time>20000000000 THEN send_time/1000.0 ELSE send_time END)>=?")
             params.append(time.time() - days * 86400)
-        selected = [self.local_id, self.conv, "sender_id", "content_type", "send_time", "content"]
-        if self.has_server_id:
-            selected.append(self.server_id)
+        selected = self._selected_columns()
         sql = "SELECT " + ",".join(quote_identifier(c) for c in selected)
         sql += " FROM " + quote_identifier(self.table)
         if where:
@@ -118,17 +164,7 @@ class MessageStore:
         order = "DESC" if descending else "ASC"
         sql += f" ORDER BY send_time {order}, {quote_identifier(self.local_id)} {order}"
         for row in self.conn.execute(sql, params):
-            data = dict(zip(selected, row))
-            cid, sid, ct = data[self.conv], data["sender_id"], data["content_type"]
-            yield {
-                "table": self.table, "local_id": data[self.local_id],
-                "server_id": data.get(self.server_id), "conv_id": str(cid),
-                "conversation": str(self.names.get(cid, self.names.get(str(cid), cid))),
-                "sender_id": sid, "sender": str(self.sender(sid)),
-                "send_time": data["send_time"], "time": ex.fmt_time(data["send_time"]),
-                "type_code": ct, "type": ex.type_name(ct, self.platform),
-                "content": ex.render(ct, data["content"], self.platform), "_raw": data["content"],
-            }
+            yield self._row_dict(selected, row)
 
     def search(self, keyword, *, limit=None, offset=0, days=None, conversation=None):
         validate_window(limit, offset, days)

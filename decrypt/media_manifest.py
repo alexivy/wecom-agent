@@ -96,9 +96,12 @@ class CacheIndex:
         self.by_id = defaultdict(list)
         self.windows_images_by_size = defaultdict(list)
         self.scan_failed = False
+        self.permission_denied = False
 
         def scan_error(error):
             self.scan_failed = True
+            if isinstance(error, PermissionError):
+                self.permission_denied = True
 
         for parent, directories, files in os.walk(self.root, followlinks=False, onerror=scan_error):
             directories[:] = [d for d in directories if not (Path(parent) / d).is_symlink()

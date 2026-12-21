@@ -27,7 +27,7 @@ sys.path[:0] = [_H, os.path.dirname(_H)]
 from wxwork_crypto import decrypt_database
 import export_wxwork as ex
 from media_export import export_cache
-from local_files import open_files, print_files
+from local_files import open_files, print_files, print_media, read_media
 from local_io import connect_readonly, configure_stdio
 from local_query import MessageStore, parse_window, print_messages
 from transcript_export import export_chat
@@ -381,6 +381,29 @@ def cmd_openfile(key, args, js=False):
         return result
     print_files(result)
 
+
+def cmd_read_media(key, args, js=False):
+    import argparse
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("local_id")
+    parser.add_argument("--conversation", default="")
+    parser.add_argument("--full", action="store_true")
+    options = parser.parse_args(args)
+    store = _store(key)
+    try:
+        result = read_media(
+            store,
+            _cache(""),
+            options.local_id,
+            conversation=options.conversation or None,
+            full=options.full,
+        )
+    finally:
+        store.conn.close()
+    if js:
+        return result
+    print_media(result)
+
 def cmd_voice(key, args):
     root = _cache("Voice")
     files = sorted(f for f in glob.glob(os.path.join(root, "**", "*"), recursive=True) if os.path.isfile(f))
@@ -441,7 +464,7 @@ CMDS = {"read": cmd_read, "contacts": cmd_contacts, "conversations": cmd_convers
         "members": cmd_members, "search": cmd_search, "chat": cmd_chat, "export": cmd_export,
         "stats": cmd_stats, "todo": cmd_todo,
         "calendar": cmd_calendar, "media": cmd_media, "openfile": cmd_openfile,
-        "voice": cmd_voice, "monitor": cmd_monitor}
+        "read-media": cmd_read_media, "voice": cmd_voice, "monitor": cmd_monitor}
 
 
 def main():
@@ -457,7 +480,7 @@ def main():
     try:
         command = CMDS[sys.argv[1]]
         if "--json" in sys.argv[2:]:
-            if sys.argv[1] not in ("contacts", "conversations", "members", "search", "chat", "export", "stats", "todo", "calendar", "media", "openfile"):
+            if sys.argv[1] not in ("contacts", "conversations", "members", "search", "chat", "export", "stats", "todo", "calendar", "media", "openfile", "read-media"):
                 sys.exit("此子命令暂不支持 --json")
             result = command(key, args, js=True)
             print(json.dumps(result, ensure_ascii=False, indent=2, default=str))

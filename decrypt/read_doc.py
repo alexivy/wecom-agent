@@ -28,7 +28,7 @@ def _visual(path, why):
     return f"{VISUAL_MARK} {path} — {why}（请用多模态 Read 直接看）"
 
 
-def read_file(path, limit=8000):
+def read_file(path, limit=8000, *, row_cap=ROW_CAP):
     if not os.path.exists(path):
         return f"[文件不存在: {path}]"
     if not os.path.isfile(path):
@@ -43,9 +43,9 @@ def read_file(path, limit=8000):
         if ext == "pdf":
             return _pdf(path, limit)
         if ext in ("xlsx", "xlsm"):
-            return _xlsx(path, limit)
+            return _xlsx(path, limit, row_cap=row_cap)
         if ext == "xls":
-            return _xls(path, limit)
+            return _xls(path, limit, row_cap=row_cap)
         if ext == "docx":
             return _docx(path, limit)
         if ext in TEXT_EXT or ext == "":
@@ -119,7 +119,7 @@ def _pdf_pypdf(path, limit):
     return f"（PDF {npages}页）\n" + _clip(t, limit)
 
 
-def _xlsx(path, limit):
+def _xlsx(path, limit, *, row_cap=ROW_CAP):
     try:
         import openpyxl
     except ImportError:
@@ -131,15 +131,16 @@ def _xlsx(path, limit):
     out = []
     try:
         for ws in wb.worksheets:
-            out.append(f"## 工作表「{ws.title}」")
+            total_hint = f"（约 {ws.max_row} 行）" if ws.max_row else ""
+            out.append(f"## 工作表「{ws.title}」{total_hint}")
             n = 0
             for row in ws.iter_rows(values_only=True):
                 cells = ["" if c is None else str(c) for c in row]
                 if any(cells):
                     out.append(" | ".join(cells))
                     n += 1
-                if n >= ROW_CAP:
-                    out.append("…(行数超上限, 截断)")
+                if n >= row_cap:
+                    out.append(f"…(已展示 {n} 行，超上限截断；可用本地路径做全表脚本处理)")
                     break
             if sum(len(x) for x in out) > limit * 3:
                 out.append("…(内容过多, 截断)")
@@ -150,7 +151,7 @@ def _xlsx(path, limit):
     return txt or "[xlsx 无非空单元格]"
 
 
-def _xls(path, limit):
+def _xls(path, limit, *, row_cap=ROW_CAP):
     try:
         import xlrd
     except ImportError:
@@ -161,13 +162,38 @@ def _xls(path, limit):
         return f"[xls 解析失败: {e}]"
     out = []
     for sh in wb.sheets():
-        out.append(f"## 工作表「{sh.name}」")
-        for r in range(min(sh.nrows, ROW_CAP)):
+        out.append(f"## 工作表「{sh.name}」（共 {sh.nrows} 行）")
+        for r in range(min(sh.nrows, row_cap)):
             out.append(" | ".join(str(sh.cell_value(r, c)) for c in range(sh.ncols)))
-        if sh.nrows > ROW_CAP:
-            out.append("…(行数超上限, 截断)")
+        if sh.nrows > row_cap:
+            out.append(f"…(已展示 {row_cap}/{sh.nrows} 行，超上限截断；可用本地路径做全表脚本处理)")
     txt = "\n".join(out).strip()
     return txt or "[xls 为空]"
+
+
+def _docx_blocks(doc):
+    """Yield paragraphs and tables in document order."""
+    from docx.document import Document as _DocxDocument
+    from docx.oxml.table import CT_Tbl
+    from docx.oxml.text.paragraph import CT_P
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    body = doc.element.body if isinstance(doc, _DocxDocument) else doc
+    for child in body.iterchildren():
+        if isinstance(child, CT_P):
+            text = Paragraph(child, doc).text.strip()
+            if text:
+                yield text
+        elif isinstance(child, CT_Tbl):
+            tbl = Table(child, doc)
+            rows = []
+            for row in tbl.rows:
+                cells = [" ".join(c.text.split()) for c in row.cells]
+                if any(cells):
+                    rows.append(" | ".join(cells))
+            if rows:
+                yield "\n".join(rows)
 
 
 def _docx(path, limit):
@@ -179,7 +205,7 @@ def _docx(path, limit):
         d = docx.Document(path)
     except Exception as e:
         return f"[docx 解析失败: {e}]"
-    t = "\n".join(p.text for p in d.paragraphs if p.text).strip()
+    t = "\n".join(_docx_blocks(d)).strip()
     nimg = len(d.inline_shapes)
     if len(t) < 20 and nimg:                          # 几乎无文字但有图 → 交多模态
         return _visual(path, f"docx 几乎无文本但含 {nimg} 张图")
