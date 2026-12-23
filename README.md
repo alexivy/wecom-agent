@@ -1,6 +1,6 @@
 # WeCom Agent
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-Codex-blue.svg)](SKILL.md)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![CI](https://github.com/freanocank/wecom-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/freanocank/wecom-agent/actions/workflows/ci.yml)
@@ -11,20 +11,24 @@ Search and export authorized WeCom chat history and cached media. Work with onli
 
 This independent project is unaffiliated with Tencent. Confirm [access and data handling](SECURITY.md) with your organization before use.
 
+[Online documents and sheets](#online-documents-and-sheets) · [MCP](#mcp) · [Safety](#safety) · [Troubleshooting](docs/troubleshooting.md)
+
 ## Fork Enhancements
 
-This fork is maintained on top of [freanocank/wecom-agent](https://github.com/freanocank/wecom-agent) with the following macOS local reading and snapshot optimizations:
+This fork is maintained on top of [freanocank/wecom-agent](https://github.com/freanocank/wecom-agent) with the following local reading, media/document fidelity, and snapshot optimizations:
 
+- **Direct message media & document lookup (`wecom_read_media` / `read-media`)**: Resolves images, files, single-image mixed cards, voice messages, and forwarded images directly by message `local_id`. Returns local paths with `🖼️VISUAL` markers for images and PDFs for multimodal inspection, extracts `.docx` paragraphs and tables in document order along with embedded images, and formats `.xlsx`/`.xls` sheets with row counts, `--full` support, and local mirror paths.
+- **macOS APFS cache mirror sync (`decrypt/macos/monitor.py`)**: Incrementally mirrors WeCom `Caches/{Images,Files,Voices,Emotions}` outside the app container to `WECOM_CACHE_DIR` using macOS APFS `clonefile` (zero extra disk usage when on the same volume) so MCP clients can read synced media without Full Disk Access.
 - **macOS single-image mixed cards (`content_type = 123`)**: Parses single-image WeCom cards with captions in either order (image-first or text-first) for search and rendering, exports the embedded image through both `--with-media` and selective `--media` / `--single-file` flows, and distinguishes incomplete cache scans (`cache_scan_incomplete`) from missing cache entries (`resource_not_cached`).
 - **Incremental page-level snapshot refreshes (`decrypt/macos/monitor.py`)**: After the initial full snapshot, subsequent refreshes validate the full input in memory and commit only changed SQLite pages in a single transaction via writable `sqlite_dbpage` + `sha3` and Python SQLite `deserialize`, automatically falling back to full-file replacement when unavailable and refusing unsafe inode swaps while an outstanding SQLite journal exists.
 - **Stale WAL header page-count sync**: When building a standalone merged snapshot from WAL-mode databases, synchronizes stale page-1 in-header database size counts with the merged page count so SQLite reads all committed pages reliably.
 
 ## Capabilities
 
-| Track | Capability | Status |
+| Task | Capability | Status |
 |---|---|---|
-| B local reading | Decrypt/export local chats, contacts, conversations, full-text search, stats, media export, local file discovery | Available |
-| A online operations | WecomTeam `wecom-cli` wrapper for documents, online sheets, smart sheets, todos, and other supported online APIs | Partially available, permission-dependent |
+| Local history | Decrypt/export local chats, contacts, conversations, full-text search, stats, media export, local file discovery | Available |
+| Online workspace | WecomTeam `wecom-cli` wrapper for documents, online sheets, smart sheets, todos, and other supported online APIs | Partially available, permission-dependent |
 | Realtime interaction | WecomTeam Bot SDK WebSocket receive/reply path | Planned |
 
 The legacy self-built app HTTP API is no longer the main path. Historical chat reading defaults to local decrypt; online write operations go through WecomTeam `wecom-cli`.
@@ -80,7 +84,7 @@ Implemented wrappers:
 bash setup.sh
 ```
 
-MCP offers local tools such as `wecom_contacts`, `wecom_search` and `wecom_openfile` and local document fallback tools `wecom_local_doc_read_path` and `wecom_local_doc_search`. Online reads include `wecom_doc_search`, `wecom_doc_read`, `wecom_smartpage_read`, `wecom_sheet_get_range` and `wecom_smartsheet_records`. Online write tools require `confirmed=True`.
+MCP offers local tools such as `wecom_contacts`, `wecom_search`, `wecom_openfile`, and `wecom_read_media`, plus local document fallback tools `wecom_local_doc_read_path` and `wecom_local_doc_search`. Online reads include `wecom_doc_search`, `wecom_doc_read`, `wecom_smartpage_read`, `wecom_sheet_get_range` and `wecom_smartsheet_records`. Online write tools require `confirmed=True`.
 
 `setup.sh` creates an isolated `.venv` from the pinned [requirements](requirements.txt). Optional local document parsers are listed in [requirements-documents.txt](requirements-documents.txt).
 
@@ -117,3 +121,7 @@ tests/                            unit tests
 Thank you to our [code contributors](https://github.com/freanocank/wecom-agent/graphs/contributors) and everyone who reports issues, suggests improvements, or tests changes. When we merge a community pull request or adopt part of it, we credit the author here, describe their contribution, and link to the original PR.
 
 - [@wdfk-prog](https://github.com/wdfk-prog) added support for exporting images from nested forwarded chats on Windows. They tested the feature with real chat records and confirmed that the exported images matched the cached originals ([PR #4](https://github.com/freanocank/wecom-agent/pull/4)).
+
+## License
+
+MITNC-1.0 covers the upstream maintainer's and this fork's original work. Upstream code and third-party contributions received under MIT retain their [original terms](THIRD-PARTY-NOTICES.txt).
