@@ -15,6 +15,7 @@ import sys
 
 from mcp.server.fastmcp import FastMCP
 
+from decrypt.auto_sync import maybe_sync_before_read
 from decrypt.local_query import validate_window
 from online import docs as online_docs
 from online import local_docs as online_local_docs
@@ -48,6 +49,8 @@ def _win_key():
 
 
 def _call(cmd, args):
+    if _PLAT == "macos":
+        maybe_sync_before_read()
     buf = io.StringIO()
     try:
         local = _local_module()
