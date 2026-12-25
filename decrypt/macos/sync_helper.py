@@ -66,6 +66,8 @@ def _stamp_for_sources(src_info, src_sess):
 
 
 def run_once(*, ttl=180.0, force=False, status_file="", sync_cache=True):
+    if os.name != "nt":
+        os.umask(0o077)
     started = time.monotonic()
     sfile = _status_path(status_file)
     private_mkdir(os.path.dirname(os.path.abspath(sfile)))

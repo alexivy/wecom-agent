@@ -148,6 +148,33 @@ class AutoSyncTests(unittest.TestCase):
                 stop_evt.set()
                 t.join(timeout=2)
 
+    def test_private_mkdir_survives_restrictive_umask_and_heals_0600_dir(self):
+        if os.name == "nt":
+            self.skipTest("POSIX permissions test")
+        from decrypt.local_io import private_mkdir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_mask = os.umask(0o177)
+            try:
+                nested = os.path.join(tmp, "a", "b")
+                private_mkdir(nested)
+                self.assertEqual(os.stat(os.path.join(tmp, "a")).st_mode & 0o777, 0o700)
+                self.assertEqual(os.stat(nested).st_mode & 0o777, 0o700)
+                # Confirm files can be created inside the directory
+                probe = os.path.join(nested, "ok.txt")
+                with open(probe, "w", encoding="utf-8") as f:
+                    f.write("ok")
+                self.assertTrue(os.path.exists(probe))
+
+                # Confirm pre-existing 0600 directory is healed to 0700
+                broken = os.path.join(tmp, "broken")
+                os.mkdir(broken)
+                os.chmod(broken, 0o600)
+                private_mkdir(broken)
+                self.assertEqual(os.stat(broken).st_mode & 0o777, 0o700)
+            finally:
+                os.umask(old_mask)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -218,6 +218,8 @@ int main(void) {
         close(srv);
         return 1;
     }
+    /* Restore standard private umask immediately so spawned helpers keep +x on new directories. */
+    umask(0077);
     chmod(sock_path, 0600);
 
     struct stat bound_st;

@@ -31,12 +31,19 @@ def quote_identifier(name):
 
 def private_mkdir(path):
     missing = []
-    path = Path(path)
-    while not path.exists():
-        missing.append(path)
-        path = path.parent
+    target = Path(path)
+    cur = target
+    while not cur.exists():
+        missing.append(cur)
+        cur = cur.parent
     for directory in reversed(missing):
         directory.mkdir(mode=0o700, exist_ok=True)
+        if os.name != "nt":
+            os.chmod(directory, 0o700)
+    if os.name != "nt" and target.is_dir():
+        mode = target.stat().st_mode & 0o777
+        if (mode & 0o700) != 0o700:
+            os.chmod(target, mode | 0o700)
 
 
 @contextlib.contextmanager
