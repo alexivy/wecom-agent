@@ -16,7 +16,8 @@ MCP 结果可能进入客户端日志或云端模型。同一任务的数据去�
 
 | 用户需求 | 调用入口 |
 |---|---|
-| 读、搜索或导出历史聊天，找聊天附件，查看本地会话和成员 | 优先用已接入的 WeCom MCP 读取本地快照。未安装 MCP 时可用已获授权的本地查询 CLI。 |
+| 读、搜索或导出历史聊天，查看本地会话和成员 | 优先用已接入的 WeCom MCP 读取本地快照（启用按需同步时会在读取前自动按 3 分钟节流刷新）。未安装 MCP 时可用已获授权的本地查询 CLI。 |
+| 查看聊天里的图片、单图图文卡片、语音、PDF/Word/Excel 附件本体 | 已拿到消息 `local_id` 时优先用 `wecom_read_media` 直查原件；只记得文档关键词时用 `wecom_openfile`。 |
 | 用户明确要求用官方接口查在线聊天 | 检查 `wecom-cli chat messages list --help`，按当前授权、会话和时间范围读取。本机 CLI 的帮助说明只支持最近 7 天。 |
 | 发消息或通知 | 用官方 `wecom-cli message`，按当前接口要求核对可发送的会话或收件人 ID。 |
 | 查本地联系人或查官方 `userid` | 本地查人用 `wecom_contacts`。需要官方 `userid` 时用授权的 `wecom-cli contact` 查询。 |
@@ -73,7 +74,13 @@ MCP 的本地聊天工具读取已解密快照。在线文档和表格工具通�
 
 ## 官方 CLI 与 MCP
 
-Codex 已接入 WeCom MCP 时可直接调用。需要配置客户端时见 [MCP 工具说明](docs/mcp-tools.md)。`setup.sh` 创建本地 Python 环境并只为 Claude Code 注册 MCP。
+Codex、Antigravity 等 MCP 客户端接入 WeCom MCP 后可直接调用。客户端接入及按需同步环境变量见 [MCP 工具说明](docs/mcp-tools.md)。`setup.sh` 用于在 macOS 上创建隔离 `.venv` 并安装锁定依赖（本地文档解析可选依赖见 `requirements-documents.txt`）。
+
+### macOS 按需自动同步（3 分钟节流）
+
+当 MCP 服务环境配置了 `WECOM_AUTO_SYNC_TTL=180` 及独立的最小权限 `WeComSyncHelper.app`（通过私有 `0600` Unix Socket `~/.cache/wecom-agent/sync.sock` 通信）时，每次调用本地读取类 MCP 工具前会自动按 3 分钟冷却触发一次增量同步（消息库按页刷新 + APFS `clonefile` 缓存镜像），无需向 AI 客户端授予完全磁盘访问权限，也无需在每次查询前反复提醒用户手工同步。
+
+- 若查不到刚发出的新消息或附件：先核对 `~/.cache/wecom-agent/sync_status.json` 确认最近同步时间与状态；如在 3 分钟冷却期内需立即拉取，或遇到 `permission_denied` / `cache_scan_incomplete`，提示用户检查 `WeComSyncHelper.app` 的完全磁盘访问权限与 `WECOM_CACHE_DIR`，不要在 Agent 内自行提权或绕过系统限制。
 
 只有需要调用官方 CLI 时才检查版本和授权：
 
@@ -88,10 +95,15 @@ Python 模块命令从 skill 根目录运行，使用当前环境已配置依赖
 
 ## 本地聊天与文件
 
-- 用 `wecom_conversations`、`wecom_read_chat`、`wecom_search` 查快照。重名时先确认会话，使用返回的唯一会话 ID。按用户指定日期和数量分页。
+- 用 `wecom_conversations`、`wecom_read_chat`、`wecom_search` 查快照（支持 macOS 单图图文混排卡片 `content_type=123`，图文任意顺序均保留配文与图片标记）。重名时先确认会话，使用返回的唯一会话 ID。按用户指定日期和数量分页。
+- **按消息直查图片/文件/卡片/语音**：从 `wecom_read_chat` 或 `wecom_search` 拿到目标消息的 `local_id` 后，调用 `wecom_read_media(local_id, conversation="", full=False)`（建议传入 `conversation` 缩小定位范围）：
+  - 图片（含单图图文卡片、转发内嵌图）和 PDF 会返回本地镜像路径与 `🖼️VISUAL` 标记，**直接用多模态文件读取工具看原件**，不要仅凭文件名猜测内容；
+  - Word（`.docx`）会按原文档顺序提取正文与表格，并把内嵌图片拆出到 `embedded_images` 路径列表供多模态查看；
+  - Excel（`.xlsx`/`.xls`）会返回带总行数概览的结构化表格与本地路径，需完整读取时传 `full=true` 或直接对本地路径做脚本处理；
+  - 返回 `cache_scan_incomplete` 表示缓存目录扫描或权限异常（需核对 `WECOM_CACHE_DIR` / `WeComSyncHelper` 权限），返回 `resource_not_cached` 表示企微本地尚未下载该资源缓存，两者不要混淆。
 - 按会话用 `wecom_export_chat` 导出。要在一个 HTML 内看图和播放视频，传 `media="all", single_file=true`，只要图片或视频时用 `images` 或 `videos`。未要求媒体时保持默认。媒体筛选只影响原件，消息范围由会话和 `days` 决定。
 - `media_senders` 精确匹配发送者名或 ID，`media_ids` 是该会话的 `local_id` 字符串列表。可设 `media_start`、`media_end`（含当天）和 `media_max_mb`（每个文件的 MiB 上限）。指定原件用本地 JSON 文件路径 `media_map`，单独传入时只带入列出的文件。详见[媒体选择示例](docs/local-reading.md#choose-pictures-and-videos)。
 - Windows 支持合并转发中的图片，最多展开 8 层。按外层消息的发送人、日期和 `local_id` 筛选，单文件大小上限逐张生效。检查 `media.partial` 和 `media_items`，有缺图时说明实际导出数量和原因。
-- 若需要语音和普通文件，单独用旧参数 `with_media=true`，保留清单和对应资源目录。用 `wecom_openfile` 定位聊天里的文件。
+- 若需要语音和普通文件，单独用旧参数 `with_media=true`，保留清单和对应资源目录。只记得文件名关键词、不知道 `local_id` 时，用 `wecom_openfile` 定位聊天里的文档。
 - 本地快照缺失或滞后时说明数据时点与缺口。按[本地读取与导出](docs/local-reading.md)核对数据来源和已有授权，Windows 必须指定目标账号目录，macOS 多账号须明确选择 profile。
 - 文档需要线上最新版时用 `wecom_doc_read`。如果线上读取不可用，可按路径或文件名查询本地缓存，标注来源与版本限制。

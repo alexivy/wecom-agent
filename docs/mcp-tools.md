@@ -21,7 +21,8 @@ description: Local read and export tools and confirmation-gated online tools exp
 | `wecom_todo` | Read locally available todo records |
 | `wecom_calendar` | Read locally available calendar records |
 | `wecom_media` | Export readable cached media and files |
-| `wecom_openfile` | Locate and parse a file referenced by local chat data |
+| `wecom_openfile` | Locate and parse a file referenced by local chat data by keyword |
+| `wecom_read_media` | Resolve images, files, single-image mixed cards, voice, and forwarded images directly by message `local_id`; returns `🖼️VISUAL` paths for images/PDFs, ordered `.docx` paragraphs/tables with extracted `embedded_images`, and `.xlsx`/`.xls` summaries with optional `full=true` |
 
 Conversation and message queries return structured JSON on both macOS and Windows. `wecom_conversations(limit=100, offset=0)`, `wecom_search(keyword, days=None, limit=50, offset=0)` and `wecom_read_chat(conversation, days=None, limit=50, offset=0)` include totals and `next_offset`. Limits must be integers from 1 to 2000; offsets are nonnegative; optional days are positive. Message bodies are complete. Use the returned conversation ID to resolve duplicate names.
 
@@ -38,6 +39,16 @@ Conversation and message queries return structured JSON on both macOS and Window
 `media` accepts `none`, `images`, `videos` and `all`. Optional `media_start` and `media_end` take inclusive dates. `media_map` is the path to a local JSON file keyed by conversation-local message ID. These options affect the included assets only. The result reports counts and the actual paths, with no manifest or assets path in single-file mode. Use `with_media=true` separately for legacy files and voice. See [local reading](/local-reading#choose-pictures-and-videos).
 
 On Windows, `media="images"`, `media="all"` and `with_media=true` also cover [pictures in forwarded chats](/local-reading#forwarded-pictures-on-windows). Use the outer message's `local_id` for filters. Check `media.partial` for incomplete messages and `media_items` for counts by attachment status, including when `single_file=true`.
+
+`wecom_read_media(local_id, conversation="", full=False)` targets a single message from `wecom_read_chat` or `wecom_search`. Images (including macOS `content_type = 123` single-image mixed cards and forwarded images) and PDFs return local paths with `🖼️VISUAL` markers so multimodal agents can inspect originals directly. Word (`.docx`) files extract paragraphs and tables in document order and unpack inline images into `embedded_images`. Spreadsheets (`.xlsx`/`.xls`) include sheet row counts and local mirror paths; pass `full=true` to relax preview row limits. Missing assets explicitly distinguish `cache_scan_incomplete` (cache directory scan/permission failure) from `resource_not_cached` (not yet cached locally by WeCom).
+
+## On-demand local sync (macOS)
+
+When `WECOM_AUTO_SYNC_TTL` (for example `180` seconds) is configured alongside the standalone least-privilege `WeComSyncHelper.app` (`bash decrypt/macos/install_sync_helper.sh --ttl 180 --profile <HASH> --open-settings`), every local MCP read checks `WECOM_SYNC_STATUS_FILE` first:
+
+- Within the cooldown window, the client fast-path returns in ~0.1 ms without opening the socket.
+- After cooldown expires, `server.py` sends a fixed `SYNC` request over the user-private `0600` Unix Domain Socket (`WECOM_SYNC_SOCKET`) to refresh SQLite snapshots incrementally and mirror `Caches/{Images,Files,Voices,Emotions}` via APFS `clonefile` into `WECOM_CACHE_DIR`.
+- MCP hosts (such as Codex or Antigravity) never need macOS Full Disk Access. If the helper is not running, lacks Full Disk Access, or times out (`WECOM_AUTO_SYNC_TIMEOUT`, default `25`s), reads degrade gracefully to the existing local snapshot.
 
 ## Local document fallback
 
@@ -103,7 +114,7 @@ Every online write tool accepts `confirmed`. The wrapper blocks the write before
 python3 server.py
 ```
 
-If the Codex session already exposes `wecom` tools, call them directly. For a new client connection, configure the stdio server with the dependency environment's Python and the absolute path to `server.py`. On macOS, `bash setup.sh` prepares an isolated `.venv` and can register it with Claude Code. Direct module calls are available for testing and automation.
+If your MCP host (such as Codex or Antigravity) already exposes `wecom` tools, call them directly. For a new client connection, configure the stdio server with the `.venv` Python and the absolute path to `server.py`, plus `WECOM_PROFILE`, `WECOM_CACHE_DIR`, and optional `WECOM_AUTO_SYNC_TTL=180` / `WECOM_SYNC_SOCKET` / `WECOM_SYNC_STATUS_FILE`. On macOS, `bash setup.sh` prepares an isolated `.venv` from `requirements.txt` (optional document parsers live in `requirements-documents.txt`). Direct module calls remain available for testing and automation.
 
 ## JSON inputs
 
